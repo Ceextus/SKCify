@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import SplashScreen from "./SplashScreen";
 import CookieConsent from "./CookieConsent";
 import AnnouncementModal from "./AnnouncementModal";
+import DynamicMetadata from "./DynamicMetadata";
 import { useSiteConfig } from "@/src/context/SiteConfigContext";
 
 const SplashWrapper = ({ children }) => {
@@ -44,6 +45,7 @@ const SplashWrapper = ({ children }) => {
 
   return (
     <>
+      <DynamicMetadata />
       <AnimatePresence mode="wait">
         {shouldShowSplash && (
           <SplashScreen key="splash" onComplete={handleSplashComplete} />

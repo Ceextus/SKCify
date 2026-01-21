@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect } from "react";
 import { useSiteConfig } from "@/src/context/SiteConfigContext";
+import { CldUploadWidget } from "next-cloudinary";
+import { uploadPreset } from "@/src/lib/cloudinary";
 import {
   Save,
   RefreshCw,
@@ -25,6 +27,7 @@ import {
   QrCode,
   Download,
   LogOut,
+  Upload,
 } from "lucide-react";
 import { QRCodeCanvas } from "qrcode.react";
 import { useRouter } from "next/navigation";
@@ -48,7 +51,7 @@ const settingsSections = [
 const fieldConfigs = {
   branding: [
     { key: "brand.name", label: "Site Name", type: "text" },
-    { key: "brand.logo", label: "Logo URL", type: "text" },
+    { key: "brand.logo", label: "Logo", type: "image" },
   ],
   hero: [
     { key: "hero.title", label: "Headline", type: "text" },
@@ -56,8 +59,8 @@ const fieldConfigs = {
     { key: "hero.buttonText", label: "Button Text", type: "text" },
     {
       key: "hero.backgroundImage",
-      label: "Background Image URL",
-      type: "text",
+      label: "Background Image",
+      type: "image",
     },
   ],
   menuHero: [
@@ -79,7 +82,7 @@ const fieldConfigs = {
     { key: "announcement.isActive", label: "Enable Announcement", type: "toggle" },
     { key: "announcement.title", label: "Title", type: "text" },
     { key: "announcement.description", label: "Description", type: "textarea" },
-    { key: "announcement.image", label: "Image URL (Optional)", type: "text" },
+    { key: "announcement.image", label: "Image (Optional)", type: "image" },
     { key: "announcement.buttonText", label: "Button Text", type: "text" },
     { key: "announcement.buttonLink", label: "Button Link", type: "text" },
   ],
@@ -114,6 +117,7 @@ const SettingsPage = () => {
     siteConfig,
     updateConfig,
     isLoaded,
+    isSaving,
     addMenuItem,
     updateMenuItem,
     deleteMenuItem,
@@ -121,6 +125,7 @@ const SettingsPage = () => {
     deleteCategory,
     isAuthenticated,
     logout,
+    resetConfig,
   } = useSiteConfig();
 
   const router = useRouter();
@@ -207,10 +212,10 @@ const SettingsPage = () => {
     setModal({ show: true, type: "reset", data: null });
   };
 
-  const confirmReset = () => {
-    localStorage.removeItem("siteConfig");
+  const confirmReset = async () => {
+    await resetConfig();
     setModal({ show: false, type: "", data: null });
-    showToast("Resetting settings...", "success");
+    showToast("Settings reset to defaults!", "success");
     setTimeout(() => window.location.reload(), 1000);
   };
 
@@ -667,15 +672,39 @@ const SettingsPage = () => {
                           }
                           className="bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary"
                         />
-                        <input
-                          type="text"
-                          placeholder="Image URL"
-                          value={newItem.image}
-                          onChange={(e) =>
-                            setNewItem({ ...newItem, image: e.target.value })
-                          }
-                          className="bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary"
-                        />
+                        <div className="flex items-center gap-2">
+                          {newItem.image && (
+                            <div className="w-10 h-10 rounded-lg overflow-hidden border border-slate-600 flex-shrink-0">
+                              <img
+                                src={newItem.image}
+                                alt="Preview"
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                          )}
+                          <CldUploadWidget
+                            uploadPreset={uploadPreset}
+                            onSuccess={(result) => {
+                              setNewItem({ ...newItem, image: result.info.secure_url });
+                              showToast("Image uploaded!", "success");
+                            }}
+                            onError={(error) => {
+                              console.error("Upload error:", error);
+                              showToast("Failed to upload image. Check console for details.", "error");
+                            }}
+                          >
+                            {({ open }) => (
+                              <button
+                                type="button"
+                                onClick={() => open()}
+                                className="flex-1 flex items-center justify-center gap-2 bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-400 hover:border-primary hover:text-primary transition-colors"
+                              >
+                                <Upload size={14} />
+                                {newItem.image ? "Change Image" : "Upload Image"}
+                              </button>
+                            )}
+                          </CldUploadWidget>
+                        </div>
                         <select
                           value={newItem.category}
                           onChange={(e) =>
@@ -811,6 +840,54 @@ const SettingsPage = () => {
                               className="w-full bg-black/40 border border-white/10 rounded-2xl p-4 focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all resize-none h-32 text-sm text-white/80"
                               placeholder={`Enter ${field.label.toLowerCase()}...`}
                             />
+                          ) : field.type === "toggle" ? (
+                            <button
+                              type="button"
+                              onClick={() => handleChange(field.key, !value)}
+                              className={`relative inline-flex h-8 w-14 items-center rounded-full transition-colors ${
+                                value ? "bg-primary" : "bg-slate-600"
+                              }`}
+                            >
+                              <span
+                                className={`inline-block h-6 w-6 transform rounded-full bg-white transition-transform ${
+                                  value ? "translate-x-7" : "translate-x-1"
+                                }`}
+                              />
+                            </button>
+                          ) : field.type === "image" ? (
+                            <div className="space-y-3">
+                              {value && (
+                                <div className="relative w-32 h-32 rounded-xl overflow-hidden border border-white/10">
+                                  <img
+                                    src={value}
+                                    alt={field.label}
+                                    className="w-full h-full object-cover"
+                                  />
+                                </div>
+                              )}
+                              <CldUploadWidget
+                                uploadPreset={uploadPreset}
+                                onSuccess={(result) => {
+                                  handleChange(field.key, result.info.secure_url);
+                                  showToast("Image uploaded successfully!", "success");
+                                }}
+                                onError={(error) => {
+                                  console.error("Upload error:", error);
+                                  showToast("Failed to upload image", "error");
+                                }}
+                              >
+                                {({ open }) => (
+                                  <button
+                                    type="button"
+                                    onClick={() => open()}
+                                    className="flex items-center gap-2 px-4 py-3 bg-primary/20 text-primary border border-primary/30 rounded-xl hover:bg-primary/30 transition-all text-sm font-medium"
+                                  >
+                                    <Upload size={16} />
+                                    {value ? "Change Image" : "Upload Image"}
+                                  </button>
+                                )}
+                              </CldUploadWidget>
+                            </div>
                           ) : field.type === "color" ? (
                             <div className="flex items-center gap-6">
                               <div className="relative group/color">

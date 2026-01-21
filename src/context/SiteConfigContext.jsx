@@ -1,6 +1,8 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import { db } from "@/src/lib/firebase";
+import { doc, getDoc, setDoc } from "firebase/firestore";
 
 const SiteConfigContext = createContext();
 
@@ -222,34 +224,104 @@ const deepMerge = (target, source) => {
   return result;
 };
 
+// Firestore document reference
+const CONFIG_DOC_ID = "siteConfig";
+const CONFIG_COLLECTION = "settings";
+
 export const SiteConfigProvider = ({ children }) => {
   const [siteConfig, setSiteConfig] = useState(defaultConfig);
   const [isLoaded, setIsLoaded] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
+  // Load config from Firestore (with localStorage fallback)
   useEffect(() => {
-    const savedConfig = localStorage.getItem("siteConfig");
-    if (savedConfig) {
+    const loadConfig = async () => {
       try {
-        const parsed = JSON.parse(savedConfig);
-        // For arrays, we just replace them entirely
-        const merged = deepMerge(defaultConfig, parsed);
-        if (parsed.menuCategories)
-          merged.menuCategories = parsed.menuCategories;
-        if (parsed.menuItems) merged.menuItems = parsed.menuItems;
-        setSiteConfig(merged);
-      } catch (e) {
-        console.error("Failed to parse site config", e);
+        // Try to load from Firestore first
+        const docRef = doc(db, CONFIG_COLLECTION, CONFIG_DOC_ID);
+        const docSnap = await getDoc(docRef);
+
+        if (docSnap.exists()) {
+          const savedConfig = docSnap.data();
+          // Merge with defaults to ensure all fields exist
+          const merged = deepMerge(defaultConfig, savedConfig);
+          if (savedConfig.menuCategories)
+            merged.menuCategories = savedConfig.menuCategories;
+          if (savedConfig.menuItems) merged.menuItems = savedConfig.menuItems;
+          setSiteConfig(merged);
+          console.log("Config loaded from Firestore");
+        } else {
+          // No config in Firestore, try localStorage as fallback
+          const localConfig = localStorage.getItem("siteConfig");
+          if (localConfig) {
+            try {
+              const parsed = JSON.parse(localConfig);
+              const merged = deepMerge(defaultConfig, parsed);
+              if (parsed.menuCategories) merged.menuCategories = parsed.menuCategories;
+              if (parsed.menuItems) merged.menuItems = parsed.menuItems;
+              setSiteConfig(merged);
+              console.log("Config loaded from localStorage (Firestore empty)");
+            } catch (e) {
+              console.error("Failed to parse localStorage config", e);
+            }
+          }
+        }
+      } catch (error) {
+        console.error("Failed to load config from Firestore:", error);
+        // Fallback to localStorage if Firestore fails
+        const localConfig = localStorage.getItem("siteConfig");
+        if (localConfig) {
+          try {
+            const parsed = JSON.parse(localConfig);
+            const merged = deepMerge(defaultConfig, parsed);
+            if (parsed.menuCategories) merged.menuCategories = parsed.menuCategories;
+            if (parsed.menuItems) merged.menuItems = parsed.menuItems;
+            setSiteConfig(merged);
+            console.log("Config loaded from localStorage (Firestore failed)");
+          } catch (e) {
+            console.error("Failed to parse localStorage config", e);
+          }
+        }
       }
-    }
 
-    // Check auth state
-    const auth = localStorage.getItem("admin_authenticated");
-    if (auth === "true") {
-      setIsAuthenticated(true);
-    }
+      // Check auth state from localStorage (session-based)
+      try {
+        const auth = localStorage.getItem("admin_authenticated");
+        if (auth === "true") {
+          setIsAuthenticated(true);
+        }
+      } catch (e) {
+        console.error("Failed to check auth state", e);
+      }
 
-    setIsLoaded(true);
+      setIsLoaded(true);
+    };
+
+    loadConfig();
+  }, []);
+
+  // Save config to Firestore (with localStorage backup)
+  const saveToFirestore = useCallback(async (config) => {
+    setIsSaving(true);
+    // Always save to localStorage as backup
+    try {
+      localStorage.setItem("siteConfig", JSON.stringify(config));
+    } catch (e) {
+      console.error("Failed to save to localStorage", e);
+    }
+    
+    // Try to save to Firestore
+    try {
+      const docRef = doc(db, CONFIG_COLLECTION, CONFIG_DOC_ID);
+      await setDoc(docRef, config);
+      console.log("Config saved to Firestore");
+    } catch (error) {
+      console.error("Failed to save config to Firestore:", error);
+      // Don't throw - localStorage backup is already saved
+    } finally {
+      setIsSaving(false);
+    }
   }, []);
 
   const login = (password) => {
@@ -298,13 +370,13 @@ export const SiteConfigProvider = ({ children }) => {
     }
   }, [isLoaded, siteConfig.theme]);
 
-  const updateConfig = (newConfig) => {
+  const updateConfig = async (newConfig) => {
     const updated = { ...siteConfig, ...newConfig };
     setSiteConfig(updated);
-    localStorage.setItem("siteConfig", JSON.stringify(updated));
+    await saveToFirestore(updated);
   };
 
-  const updateSection = (section, data) => {
+  const updateSection = async (section, data) => {
     const updated = {
       ...siteConfig,
       [section]: Array.isArray(data)
@@ -312,21 +384,21 @@ export const SiteConfigProvider = ({ children }) => {
         : { ...siteConfig[section], ...data },
     };
     setSiteConfig(updated);
-    localStorage.setItem("siteConfig", JSON.stringify(updated));
+    await saveToFirestore(updated);
   };
 
   // Menu specific functions
-  const addMenuItem = (item) => {
+  const addMenuItem = async (item) => {
     const newItem = { ...item, id: Date.now() };
     const updated = {
       ...siteConfig,
       menuItems: [...siteConfig.menuItems, newItem],
     };
     setSiteConfig(updated);
-    localStorage.setItem("siteConfig", JSON.stringify(updated));
+    await saveToFirestore(updated);
   };
 
-  const updateMenuItem = (id, data) => {
+  const updateMenuItem = async (id, data) => {
     const updated = {
       ...siteConfig,
       menuItems: siteConfig.menuItems.map((item) =>
@@ -334,30 +406,30 @@ export const SiteConfigProvider = ({ children }) => {
       ),
     };
     setSiteConfig(updated);
-    localStorage.setItem("siteConfig", JSON.stringify(updated));
+    await saveToFirestore(updated);
   };
 
-  const deleteMenuItem = (id) => {
+  const deleteMenuItem = async (id) => {
     const updated = {
       ...siteConfig,
       menuItems: siteConfig.menuItems.filter((item) => item.id !== id),
     };
     setSiteConfig(updated);
-    localStorage.setItem("siteConfig", JSON.stringify(updated));
+    await saveToFirestore(updated);
   };
 
-  const addCategory = (category) => {
+  const addCategory = async (category) => {
     if (!siteConfig.menuCategories.includes(category)) {
       const updated = {
         ...siteConfig,
         menuCategories: [...siteConfig.menuCategories, category],
       };
       setSiteConfig(updated);
-      localStorage.setItem("siteConfig", JSON.stringify(updated));
+      await saveToFirestore(updated);
     }
   };
 
-  const deleteCategory = (category) => {
+  const deleteCategory = async (category) => {
     if (category !== "All") {
       const updated = {
         ...siteConfig,
@@ -367,8 +439,14 @@ export const SiteConfigProvider = ({ children }) => {
         ),
       };
       setSiteConfig(updated);
-      localStorage.setItem("siteConfig", JSON.stringify(updated));
+      await saveToFirestore(updated);
     }
+  };
+
+  // Reset config (clear Firestore and reload defaults)
+  const resetConfig = async () => {
+    setSiteConfig(defaultConfig);
+    await saveToFirestore(defaultConfig);
   };
 
   return (
@@ -379,6 +457,7 @@ export const SiteConfigProvider = ({ children }) => {
         updateSection,
         isLoaded,
         isAuthenticated,
+        isSaving,
         login,
         logout,
         addMenuItem,
@@ -386,6 +465,7 @@ export const SiteConfigProvider = ({ children }) => {
         deleteMenuItem,
         addCategory,
         deleteCategory,
+        resetConfig,
       }}
     >
       {children}
